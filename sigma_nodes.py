@@ -7,11 +7,7 @@ import torch
 
 # A boundary step is only a candidate for removal when it is smaller than this
 # fraction of the step next to it.
-TINY_STEP_RATIO = 0.5
-
-# When the output has only two steps there is no further neighbour to compare
-# a merged step against, so a stricter fixed threshold is used instead.
-TINY_STEP_RATIO_NO_CONTEXT = 0.25
+TINY_STEP_RATIO = 0.2
 
 
 def _mismatch(a, b):
@@ -41,7 +37,7 @@ def _first_step_is_tiny(values):
     if len(values) < 4:
         # Only two steps: removing values[1] leaves one step with nothing to
         # compare it against, so fall back to a fixed threshold.
-        return d0 < TINY_STEP_RATIO_NO_CONTEXT * d1
+        return d0 < TINY_STEP_RATIO * d1
 
     d2 = values[2] - values[3]
     # Keeping: the tiny step sits next to d1.
