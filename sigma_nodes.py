@@ -116,10 +116,80 @@ class CropSigmasToMatch:
         return (torch.tensor(values, dtype=sigmas.dtype, device=sigmas.device),)
 
 
+# Eased Linear Scheduler constants.
+EASE_START = 0.23        # how much the first steps are slowed (end slope 1 - EASE_START)
+EASE_END_MAX = 0.25      # how much the last steps are slowed, once steps >= 12
+TERMINAL_SIGMA = 0.1     # last nonzero sigma, for step counts up to 12
+TERMINAL_STEP_RATIO = 1.2  # beyond that, the final jump to 0 is about this many normal steps
+
+
+def eased_linear_sigmas(steps):
+    """Pure-Python core of the node. Returns steps + 1 floats from 1.0 down to 0.0.
+
+    The nonzero sigmas follow g(x) = (1 - x) + x(1 - x)(a(1 - x) - b x) for
+    evenly spaced x in [0, 1], scaled from 1.0 down to a terminal value; a final
+    0.0 is appended. The cubic term only changes the slope at the two ends:
+    1 - a at the start and 1 - b at the end, where 1 would be plain linear.
+    b grows from 0 at 9 steps to EASE_END_MAX at 12, since a short schedule
+    can't spare steps at the low end. The terminal value shrinks for long
+    schedules so the final jump to 0 stays about as big as a normal step.
+    """
+    if steps < 1:
+        raise ValueError("Eased Linear Scheduler: 'steps' must be at least 1.")
+
+    n = steps
+    a = EASE_START
+    b = min(EASE_END_MAX, max(0.0, (n - 9) / 12))
+    low = min(TERMINAL_SIGMA, TERMINAL_STEP_RATIO / n)
+
+    values = []
+    for i in range(n):
+        x = i / (n - 1) if n > 1 else 0.0
+        g = (1 - x) + x * (1 - x) * (a * (1 - x) - b * x)
+        values.append(low + (1.0 - low) * g)
+    values.append(0.0)
+    return values
+
+
+class EasedLinearScheduler:
+    """Near-linear schedule from 1.0 to 0.0 with gently slowed ends.
+
+    Steps are almost evenly spaced in sigma, a little smaller at the start and
+    (from about 12 steps up) at the end. Meant for refinement passes, typically
+    cropped to a lower starting sigma before sampling.
+    """
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "steps": ("INT", {
+                    "default": 12, "min": 1, "max": 10000,
+                    "tooltip": "Number of steps from sigma 1.0 to 0.0, before any cropping.",
+                }),
+            }
+        }
+
+    RETURN_TYPES = ("SIGMAS",)
+    RETURN_NAMES = ("sigmas",)
+    FUNCTION = "get_sigmas"
+    CATEGORY = "sampling/custom_sampling/schedulers"
+    DESCRIPTION = (
+        "Near-linear sigmas from 1.0 to 0.0, with slightly smaller steps at the "
+        "start and end. The last nonzero sigma is 0.1 up to 12 steps and shrinks "
+        "beyond that so the final step stays in proportion."
+    )
+
+    def get_sigmas(self, steps):
+        return (torch.tensor(eased_linear_sigmas(steps), dtype=torch.float32),)
+
+
 NODE_CLASS_MAPPINGS = {
     "CropSigmasToMatch": CropSigmasToMatch,
+    "EasedLinearScheduler": EasedLinearScheduler,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "CropSigmasToMatch": "Crop Sigmas to Match",
+    "EasedLinearScheduler": "Eased Linear Scheduler",
 }
